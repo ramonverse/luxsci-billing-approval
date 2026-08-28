@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; connect-src https://kmzsrtfhzisdqwxqwqns.supabase.co; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    />
+    <title>LuxSci billing approval</title>
+    <style>
+      :root { color-scheme: light; font-family: Arial, sans-serif; color: #172033; background: #f6f8fa; }
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 32px 18px; }
+      main { max-width: 640px; margin: 0 auto; background: #fff; border: 1px solid #d8dee4; border-radius: 12px; padding: 28px; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+      h1 { margin-top: 0; font-size: 26px; }
+      #message { line-height: 1.5; }
+      dl { display: grid; grid-template-columns: max-content 1fr; gap: 10px 18px; padding: 18px 0; border-top: 1px solid #e8ebef; border-bottom: 1px solid #e8ebef; }
+      dt { color: #667085; }
+      dd { margin: 0; overflow-wrap: anywhere; }
+      button { border: 0; border-radius: 7px; background: #1f6feb; color: #fff; padding: 13px 18px; font-size: 16px; font-weight: 700; cursor: pointer; }
+      button:disabled { cursor: wait; opacity: .65; }
+      .error { color: #a40e26; }
+      .success { color: #137333; }
+      .hidden { display: none; }
+      .note { color: #667085; font-size: 13px; line-height: 1.45; }
+      @media (max-width: 520px) { dl { grid-template-columns: 1fr; gap: 4px; } dd { margin-bottom: 8px; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 id="title">Loading approval…</h1>
+      <p id="message">Checking the secure approval link.</p>
+      <dl id="details" class="hidden">
+        <dt>New user(s)</dt><dd id="users"></dd>
+        <dt>Stripe customer</dt><dd id="customer"></dd>
+        <dt>Quantity</dt><dd id="quantity"></dd>
+        <dt>Charge now</dt><dd><strong id="amount"></strong></dd>
+        <dt>Invoice item</dt><dd id="description"></dd>
+      </dl>
+      <p id="explanation" class="hidden">This updates the subscription immediately with Stripe proration disabled, creates a tax-free invoice item, finalizes the invoice, and charges the saved payment method.</p>
+      <button id="approve" class="hidden" type="button">Update subscription and charge</button>
+      <p class="note">Opening this page never charges the customer. Only pressing the button can submit the approval, and repeated submissions are idempotent.</p>
+    </main>
+    <script>
+      const endpoint = "https://kmzsrtfhzisdqwxqwqns.supabase.co/functions/v1/approve-luxsci-charge";
+      const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+      const title = document.querySelector("#title");
+      const message = document.querySelector("#message");
+      const details = document.querySelector("#details");
+      const explanation = document.querySelector("#explanation");
+      const approve = document.querySelector("#approve");
+
+      function money(cents, currency) {
+        return new Intl.NumberFormat("en-US", { style: "currency", currency: currency.toUpperCase() }).format(cents / 100);
+      }
+
+      function render(payload, ok) {
+        title.textContent = payload.title || "Approval error";
+        message.textContent = payload.message || "The approval could not be loaded.";
+        message.className = ok ? (payload.action?.status === "completed" ? "success" : "") : "error";
+        if (payload.action) {
+          document.querySelector("#users").textContent = payload.action.addedUserEmails.join(", ");
+          document.querySelector("#customer").textContent = payload.action.customerEmail;
+          document.querySelector("#quantity").textContent = `${payload.action.previousQuantity} → ${payload.action.targetQuantity}`;
+          document.querySelector("#amount").textContent = money(payload.action.proratedAmountCents, payload.action.currency);
+          document.querySelector("#description").textContent = payload.action.description;
+          details.classList.remove("hidden");
+        }
+        approve.classList.toggle("hidden", !payload.canSubmit);
+        explanation.classList.toggle("hidden", !payload.canSubmit);
+        approve.disabled = false;
+      }
+
+      async function request(method) {
+        if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+          render({ title: "Invalid approval link", message: "This link is invalid or incomplete." }, false);
+          return;
+        }
+        approve.disabled = true;
+        if (method === "POST") {
+          title.textContent = "Processing charge…";
+          message.textContent = "Keep this page open while Stripe processes the invoice.";
+        }
+        try {
+          const url = `${endpoint}?token=${encodeURIComponent(token)}&view=json`;
+          const response = await fetch(url, { method, referrerPolicy: "no-referrer" });
+          const payload = await response.json();
+          render(payload, response.ok);
+        } catch {
+          render({ title: "Connection error", message: "Could not reach the secure billing endpoint. No new request was submitted; please try again." }, false);
+          approve.classList.remove("hidden");
+          approve.disabled = false;
+        }
+      }
+
+      approve.addEventListener("click", () => request("POST"));
+      request("GET");
+    </script>
+  </body>
+</html>
